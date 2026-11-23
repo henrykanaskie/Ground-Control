@@ -587,6 +587,10 @@ async function route(req, res) {
   // route is loopback-only: a run executes the project's own commands.
   if (pathname.startsWith('/api/run/')) return handleRun(req, res, pathname);
 
+  // Shell: the command box on each project. The one route that runs a
+  // command the person typed, so it is the most guarded (see handleShell).
+  if (pathname.startsWith('/api/shell/')) return handleShell(req, res, pathname);
+
   // Reclaim (CONTRACT-RECLAIM.md §5). Dispatched before the read-only method
   // guard because the trash route is a POST; the handler checks methods itself.
   if (pathname === '/api/reclaim' || pathname.startsWith('/api/reclaim/')) {
@@ -2709,5 +2713,164 @@ function runStream(req, res, projectId) {
   unsubscribe = runnerlib.subscribe(projectId, (event, run, payload) => {
     if (event === 'log') return send('log', { runId: run.id, lines: payload });
     if (event === 'state') return send('state', { run: payload });
+  });
+}
+
+
+/* ==================================================================
+ * Shell: type a command for a project (lib/shell.js)
+ *
+ * Appended at the end. `route()` gained one dispatch line for `/api/shell/`.
+ *
+ * Every other route that executes anything runs commands Ground Control read
+ * out of the project's files. This one runs what the person typed, which is
+ * the whole point and also why it is guarded three ways:
+ *
+ *   1. Loopback callers only, like Run and Comms.
+ *   2. The Host header must name this machine. A page on another site that
+ *      rebinds its DNS to 127.0.0.1 still sends its own hostname, so it is
+ *      refused here even though its packets arrive from loopback.
+ *   3. Writes must be `application/json` and any Origin must be local. A
+ *      cross-site page can only send JSON after a CORS preflight, and this
+ *      server answers no preflight, so it never gets that far.
+ * ================================================================== */
+
+import * as shelllib from './lib/shell.js';
+
+shelllib.setEnv(runnerlib.runEnv);
+for (const sig of ['SIGINT', 'SIGTERM', 'exit']) {
+  process.on(sig, () => { try { shelllib.stopAll(); } catch { /* ignore */ } });
+}
+
+const SHELL_LOCAL_ONLY =
+  'Commands can only be typed from the machine Ground Control is running on.';
+const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+
+function hostIsLocal(value) {
+  if (!value) return false;
+  let host = String(value).trim().toLowerCase();
+  if (host.startsWith('[')) host = host.slice(0, host.indexOf(']') + 1);
+  else host = host.split(':')[0];
+  return LOCAL_HOSTNAMES.has(host) || host.endsWith('.localhost');
+}
+
+function originIsLocal(req) {
+  const origin = req.headers.origin;
+  if (!origin || origin === 'null') return !origin;
+  try { return hostIsLocal(new URL(origin).host); } catch { return false; }
+}
+
+function shellGuard(req) {
+  if (!isLocalRequest(req)) return SHELL_LOCAL_ONLY;
+  if (!hostIsLocal(req.headers.host)) return SHELL_LOCAL_ONLY;
+  if (!originIsLocal(req)) return SHELL_LOCAL_ONLY;
+  if (req.method === 'POST') {
+    const ct = String(req.headers['content-type'] || '').toLowerCase();
+    if (!ct.startsWith('application/json')) return 'send the command as JSON';
+  }
+  return null;
+}
+
+async function handleShell(req, res, pathname) {
+  const refused = shellGuard(req);
+  if (refused) return sendError(res, 403, refused);
+
+  const parts = pathname.slice('/api/shell/'.length).split('/');
+  const id = safeDecode(parts[0] || '');
+  if (!id) return sendError(res, 400, 'bad request');
+  const action = parts[1] || '';
+
+  const project = await findProject(id);
+  if (!project) return sendError(res, 404, 'unknown project');
+  const view = () => shelllib.toJSON(shelllib.get(id), { withLog: true }) || shelllib.blank(project);
+
+  if (!action) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return sendError(res, 405, 'method not allowed');
+    return sendJSON(res, 200, { shell: view() });
+  }
+  if (action === 'stream') {
+    if (req.method !== 'GET') return sendError(res, 405, 'method not allowed');
+    return shellStream(req, res, id, view);
+  }
+
+  if (req.method !== 'POST') return sendError(res, 405, 'method not allowed');
+  let body;
+  try { body = await readJsonBody(req); }
+  catch (err) { return sendError(res, err.status || 400, err.message || 'bad request'); }
+
+  if (action === 'run') {
+    if (typeof body.command !== 'string') return sendError(res, 400, 'command is required');
+    try {
+      shelllib.run(project, body.command);
+      return sendJSON(res, 202, { shell: shelllib.toJSON(shelllib.get(id)) });
+    } catch (err) {
+      return sendError(res, err.status || 500, err.message || 'the command could not be run');
+    }
+  }
+  if (action === 'input') {
+    if (typeof body.text !== 'string') return sendError(res, 400, 'text is required');
+    if (!shelllib.input(id, body.text)) return sendError(res, 409, 'nothing is running that can take typed input');
+    return sendJSON(res, 200, { ok: true });
+  }
+  if (action === 'stop') {
+    return sendJSON(res, 200, { shell: shelllib.toJSON(shelllib.stop(id)) });
+  }
+  if (action === 'clear') {
+    shelllib.clearLog(id);
+    return sendJSON(res, 200, { shell: view() });
+  }
+  if (action === 'home') {
+    shelllib.resetCwd(id);
+    return sendJSON(res, 200, { shell: view() });
+  }
+  if (action === 'popout') {
+    // A real Terminal window, in the folder the command box is in when that
+    // is still inside the project, otherwise the project itself.
+    const s = shelllib.get(id);
+    const cwd = s && s.cwd;
+    const dir = cwd && editorslib.insideRoot(cwd, project.path) ? cwd : project.path;
+    const r = await editorslib.openIn('terminal', dir, { root: project.path });
+    if (!r.ok) return sendError(res, r.status || 502, r.error || 'Terminal could not be opened');
+    return sendJSON(res, 200, { ok: true, opened: dir });
+  }
+  return sendError(res, 404, 'unknown endpoint');
+}
+
+/* `hello` carries everything so a reconnect is never behind; then `lines`
+ * carries new output in batches and `state` the session without its log. */
+function shellStream(req, res, projectId, view) {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    'Connection': 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+  let closed = false;
+  let unsubscribe = null;
+  let pingTimer = null;
+  const send = (event, data) => {
+    if (closed) return;
+    try { res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch { cleanup(); }
+  };
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    if (pingTimer) clearInterval(pingTimer);
+    if (unsubscribe) { try { unsubscribe(); } catch { /* ignore */ } }
+    try { res.end(); } catch { /* ignore */ }
+  };
+  req.on('close', cleanup);
+  res.on('close', cleanup);
+  res.on('error', cleanup);
+
+  send('hello', { shell: view() });
+  pingTimer = setInterval(() => send('ping', {}), RUN_PING_MS);
+  if (typeof pingTimer.unref === 'function') pingTimer.unref();
+  unsubscribe = shelllib.subscribe(projectId, (event, payload) => {
+    if (event === 'lines') return send('lines', { lines: payload });
+    if (event === 'state') return send('state', { shell: payload });
+    if (event === 'cleared') return send('hello', { shell: view() });
   });
 }

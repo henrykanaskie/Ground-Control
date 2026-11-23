@@ -304,6 +304,33 @@ route is loopback-only, the folder comes from the scan, and a request can only
 pick *which* detected command to use or which tool from a fixed table to
 install, never supply a command.
 
+## Terminal: a command box on every project
+
+Each card has a terminal button in its corner. Click it and a small console
+opens on the card: type a command, press Enter, and its output streams in
+underneath. The project page has the same console as a full-width panel under
+Run, and the two share one log, so a command started on the card is still
+there when you open the project.
+
+- Commands run in the project's folder through your login shell, the same as
+  a new Terminal tab. A `cd` carries over to the next command; the label above
+  the output shows where you are, and clicking it goes back to the project
+  folder. Environment variables do not carry over: each command is its own
+  process.
+- While a command runs, what you type goes to it, so a `[y/N]` prompt can be
+  answered from here. Ctrl-C or Stop ends it. Up and down arrows walk back
+  through earlier commands for that project; Ctrl-L clears.
+- **Pop out** opens a real Terminal window in the same folder, for anything
+  interactive (an editor, a REPL, `git rebase -i`) or a long session.
+  Option-clicking the card's terminal button pops out directly, and the project
+  page has a Terminal button next to Open.
+
+This is the one route that runs a command somebody typed rather than one read
+from the project's files, so it is guarded more tightly than the rest: loopback
+callers only, a Host header that names this machine (so a site that rebinds its
+DNS to 127.0.0.1 is still refused), a local Origin, and JSON bodies only (which a
+cross-site page cannot send without a CORS preflight this server never answers).
+
 ## Comms: talking to a project
 
 Every project page has a chat. Type a message and an agent starts in that
@@ -431,6 +458,7 @@ lib/editors.js          editor detection and launching
 lib/comms.js            per-project chats: the `claude` turn, streaming, the registry
 lib/runner.js           Run: detecting how to start a project, running it, troubleshooting
 lib/autofix.js          Run's agent loop: a chat fixes the project, then Run re-runs it
+lib/shell.js            the command box: a typed command, its output, the folder it is in
 lib/reclaim.js          candidate scoring, safety blockers, trash
 public/js/app.js        routing, grid, detail, reader, every feature's UI
 public/js/markdown.js   from-scratch markdown renderer + highlighting
@@ -468,6 +496,7 @@ CONTRACT*.md            the specs the build agents worked against
 `POST /api/open` · `GET /api/agents[/:id]` · `GET /api/reclaim[/:id]` ·
 `POST /api/reclaim/:id/trash` · `GET/POST/DELETE /api/comms/*` ·
 `GET /api/run/:id[/plan|/stream|/tail]` · `POST /api/run/:id/{start,stop,input,agent}` ·
+`GET /api/shell/:id[/stream]` · `POST /api/shell/:id/{run,input,stop,clear,home,popout}` ·
 `GET/POST /api/sources` ·
 `DELETE /api/sources/:id` · `POST /api/sources/{inspect,locate,reorder}` ·
 `GET /api/browse` · `POST /api/pick-folder`

@@ -2362,3 +2362,109 @@ main{padding-bottom:64px;min-height:calc(100vh - var(--topbar-h) - 90px)}
 .cm-unq:hover{color:var(--danger);border-color:var(--line)}
 .cm-unq .icon{width:10px;height:10px}
 .cm-row .cm-stop + .cm-send{margin-left:0}
+
+/* ============================================================================
+   Shell: the command box on each project (lib/shell.js)
+   One console, two sizes: a drawer on the card, a panel on the project page.
+   ========================================================================= */
+
+/* the card-head toggle: quiet until the card is engaged, like .wb-open */
+.sh-toggle{
+  position:relative;z-index:3;flex:none;display:inline-flex;align-items:center;justify-content:center;
+  width:26px;height:26px;padding:0;
+  background:var(--panel-2);border:1px solid var(--line);border-radius:var(--radius-sm);
+  color:var(--text-3);cursor:pointer;
+  transition:background var(--t-fast),border-color var(--t-fast),color var(--t-fast),opacity var(--t-fast);
+}
+.sh-toggle .icon{width:13px;height:13px}
+.sh-toggle:hover,.sh-toggle.is-on{
+  background:rgba(var(--accent-rgb),.12);border-color:rgba(var(--accent-rgb),.45);color:var(--accent);
+}
+.sh-toggle:focus-visible{outline:none;box-shadow:0 0 0 2px var(--accent-glow);border-color:var(--accent-2)}
+.card .sh-toggle{opacity:0}
+.card:hover .sh-toggle,.card:focus-within .sh-toggle,.card .sh-toggle.is-on{opacity:1}
+@media (hover:none){.card .sh-toggle{opacity:1}}
+
+/* the console itself */
+.sh{
+  position:relative;z-index:3;display:flex;flex-direction:column;
+  background:var(--bg);border:1px solid var(--line);border-radius:var(--radius-sm);
+  overflow:hidden;cursor:auto;
+  transition:border-color var(--t-fast);
+}
+.sh:focus-within{border-color:rgba(var(--accent-rgb),.45)}
+.card .sh{margin-top:12px;animation:wbMenuIn 140ms var(--ease)}
+
+.sh-bar{
+  display:flex;align-items:center;gap:8px;min-width:0;
+  padding:5px 6px 5px 10px;border-bottom:1px solid var(--line);background:var(--bg-2);
+}
+.sh-bar{padding-left:4px}
+.sh-card .sh-act.is-pop .icon{display:none}
+.sh-cwd{
+  flex:0 1 auto;min-width:3ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  padding:2px 6px;margin:0;background:transparent;border:1px solid transparent;border-radius:var(--radius-xs);
+  font-size:11px;color:var(--text-2);cursor:pointer;
+}
+.sh-cwd:hover:not([disabled]){border-color:var(--line-2);color:var(--text)}
+.sh-cwd[disabled]{cursor:default}
+.sh-status{display:inline-flex;align-items:center;gap:6px;flex:none;font-family:var(--mono);font-size:10.5px;color:var(--text-3)}
+.sh-status .is-ok{color:var(--active)}
+.sh-status .is-bad{color:var(--danger)}
+.sh-pip{width:6px;height:6px;border-radius:50%;background:var(--active);animation:rn-pulse 1.4s var(--ease) infinite}
+.sh-acts{display:inline-flex;align-items:center;gap:2px;margin-left:auto;flex:none}
+.sh-act{
+  display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 6px;
+  background:transparent;border:1px solid transparent;border-radius:var(--radius-xs);
+  color:var(--text-3);font-size:11px;cursor:pointer;
+  transition:background var(--t-fast),color var(--t-fast),border-color var(--t-fast);
+}
+.sh-act .icon{width:12px;height:12px}
+.sh-act:hover{background:var(--panel-2);color:var(--text)}
+.sh-act.is-pop{border-color:var(--line)}
+.sh-act.is-pop:hover{border-color:rgba(var(--accent-rgb),.45);color:var(--accent);background:rgba(var(--accent-rgb),.10)}
+.sh-act:focus-visible{outline:none;box-shadow:inset 0 0 0 1px var(--accent-2)}
+
+.sh-log{
+  overflow:auto;padding:8px 10px;font-size:11.5px;line-height:1.55;color:var(--text-2);
+  white-space:pre-wrap;word-break:break-word;overscroll-behavior:contain;
+}
+.sh-card .sh-log{height:150px}
+.sh-full .sh-log{height:320px;font-size:12px}
+.sh-log:focus{outline:none}
+.sh-l.is-cmd{color:var(--text);margin-top:6px}
+.sh-l.is-cmd:first-child{margin-top:0}
+.sh-l.is-cmd .sh-ps{color:var(--accent);margin-right:8px;user-select:none}
+.sh-l.is-in{color:var(--accent-soft)}
+.sh-l.is-in .sh-ps{color:var(--text-3);margin-right:8px;user-select:none}
+.sh-l.is-err{color:#e7b8a6}
+.sh-l.is-sys{color:var(--text-3);font-style:italic}
+.sh-l.is-hint{color:var(--text-3);font-family:var(--sans);font-size:12px;line-height:1.55;white-space:normal}
+
+.sh-row{display:flex;align-items:center;gap:8px;padding:6px 6px 6px 10px;border-top:1px solid var(--line);background:var(--bg-2)}
+.sh-prompt{color:var(--accent);font-size:12px;flex:none;user-select:none;width:8px}
+.sh.is-running .sh-prompt{color:var(--text-3)}
+.sh-in{
+  flex:1;min-width:0;height:26px;padding:0;background:transparent;border:0;outline:none;
+  color:var(--text);font-size:12px;caret-color:var(--accent);
+}
+.sh-in::placeholder{color:var(--text-3);opacity:.8}
+.sh-go{
+  display:inline-flex;align-items:center;gap:5px;flex:none;height:24px;padding:0 9px;
+  background:var(--panel);border:1px solid var(--line);border-radius:var(--radius-xs);
+  color:var(--text-2);font-size:11px;font-weight:500;cursor:pointer;
+  transition:background var(--t-fast),border-color var(--t-fast),color var(--t-fast);
+}
+.sh-go .icon{width:11px;height:11px;color:var(--active)}
+.sh-go:hover{border-color:var(--active);color:var(--text)}
+.sh-go.is-stop .icon{color:var(--danger)}
+.sh-go.is-stop:hover{border-color:var(--danger-line);background:var(--danger-tint)}
+.sh-go:focus-visible{outline:none;box-shadow:0 0 0 2px var(--accent-glow)}
+
+/* project page */
+.sh-panel .panel-b{padding:0}
+.sh-panel .sh{border:0;border-radius:0 0 var(--radius) var(--radius)}
+.sh-popbtn{height:32px;gap:7px}
+.sh-popbtn .icon{width:13px;height:13px}
+
+@media (prefers-reduced-motion:reduce){.sh-pip{animation:none}.card .sh{animation:none}}

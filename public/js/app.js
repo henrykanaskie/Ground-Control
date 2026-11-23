@@ -705,6 +705,7 @@ function fillCard(card, p) {
   }
 
   wbDecorateCard(card, p);                              // Workbench §5
+  shDecorateCard(card, p);                              // Shell
 
   if (restore) {
     const back = card.querySelector('[data-part="' + restore + '"]');
@@ -1007,6 +1008,9 @@ function paintDetail(box, d) {
 
   /* ── Run: one button that gets the project going ── */
   box.append(runPanel(d));
+
+  /* ── Terminal: type a command right here ── */
+  box.append(shPanel(d));
 
   /* ── Forge (CONTRACT-FORGE.md §9) ── */
   box.append(forgePanel(d));
@@ -3852,6 +3856,7 @@ function wbOpenRow(d) {
   const row = h('div', 'wb-openrow');
   try {
     row.append(wbOpenControl(d.id, { long: true }));
+    row.append(shOpenRowButton(d));                     // Shell
     const hint = h('span', 'wb-hint', 'opens this project locally');
     row.append(hint);
     wbProjectEditors(d.id).then((editors) => {
@@ -7723,4 +7728,426 @@ function rnCloseStream() {
 function rnTeardown() {
   rnCloseStream();
   rn.node = null;
+}
+
+/* ============================================================================
+ * Shell: a command box on every project (lib/shell.js)
+ *
+ * Appended at the end. Three hooks elsewhere, one line each: fillCard() calls
+ * shDecorateCard(), the detail view appends shPanel() under Run, and the
+ * detail Open row gets a Terminal button.
+ *
+ * One console component, two sizes. On a card it is a drawer that a terminal
+ * button in the card head opens and closes; on the project page it is a panel
+ * that is always there. Both talk to the same server-side session, so a
+ * command started on the card is still running (and still printing) when you
+ * open the project.
+ *
+ * Card repaints clear the card and rebuild it. The drawer node is kept per
+ * project and re-attached, so a repaint never loses the log, the half-typed
+ * command, or the focus.
+ * ========================================================================= */
+
+const SH_DOM_MAX = { card: 240, full: 1500 };
+const SH_HIST_MAX = 60;
+const SH_BACKOFF = [1000, 2000, 5000, 15000];
+
+const sh = {
+  open: new Set(),          // project ids whose card drawer is open
+  cards: new Map(),         // project id -> card console view
+  detail: null,             // the project page console view
+};
+
+function shApi(id, action) {
+  return '/api/shell/' + encodeURIComponent(id) + (action ? '/' + action : '');
+}
+
+function shPost(id, action, body) {
+  return getJSON(shApi(id, action), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify(body || {}),
+  });
+}
+
+function shHistory(id) {
+  try {
+    const all = JSON.parse(localStorage.getItem('gc.shell.history') || '{}');
+    return Array.isArray(all[id]) ? all[id] : [];
+  } catch { return []; }
+}
+
+function shRemember(id, cmd) {
+  try {
+    const all = JSON.parse(localStorage.getItem('gc.shell.history') || '{}');
+    const list = (Array.isArray(all[id]) ? all[id] : []).filter((c) => c !== cmd);
+    list.push(cmd);
+    all[id] = list.slice(-SH_HIST_MAX);
+    localStorage.setItem('gc.shell.history', JSON.stringify(all));
+  } catch { /* private mode: no history, still works */ }
+}
+
+async function shPopOut(id) {
+  const name = (state.byId.get(id) || {}).name || id;
+  try {
+    const r = await shPost(id, 'popout');
+    const where = r && r.opened ? r.opened.split('/').pop() : name;
+    wbToast('Opened Terminal in ' + where + '.', 'ok');
+    announce('Opened Terminal in ' + where + '.');
+  } catch (err) {
+    wbToast('Could not open Terminal - ' + err.message, 'bad');
+    announce('Could not open Terminal. ' + err.message);
+  }
+}
+
+function shLine(l) {
+  const row = h('div', 'sh-l is-' + (l.k || 'out'));
+  if (l.k === 'cmd') {
+    row.append(h('span', 'sh-ps', '$'), document.createTextNode(l.t));
+  } else if (l.k === 'in') {
+    row.append(h('span', 'sh-ps', '›'), document.createTextNode(l.t));
+  } else {
+    row.textContent = l.t === '' ? ' ' : l.t;
+  }
+  return row;
+}
+
+/**
+ * Build one console. `variant` is "card" or "full". Returns a view object;
+ * `view.node` is what goes in the page. The stream opens on `view.connect()`
+ * and closes on `view.close()`.
+ */
+function shConsole(projectId, variant) {
+  const v = {
+    projectId, variant, node: null, es: null, esTimer: 0, attempt: 0,
+    data: null, histPos: -1, draft: '', closed: false,
+  };
+  const root = h('div', 'sh sh-' + variant);
+  root.dataset.part = 'sh';
+
+  /* bar: where you are, and the actions */
+  const bar = h('div', 'sh-bar');
+  const cwd = h('button', 'sh-cwd mono');
+  cwd.type = 'button';
+  cwd.title = 'The folder commands run in. Click to go back to the project folder.';
+  const status = h('span', 'sh-status');
+  const acts = h('span', 'sh-acts');
+  const mk = (ic, label, fn) => {
+    const b = h('button', 'sh-act');
+    b.type = 'button';
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.append(icon(ic));
+    b.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); fn(); });
+    return b;
+  };
+  const pop = mk('i-launch', 'Open a real Terminal window here', () => shPopOut(projectId));
+  pop.classList.add('is-pop');
+  pop.append(h('span', null, 'Pop out'));
+  const clr = mk('i-trash', 'Clear the output (Ctrl-L)', () => v.clear());
+  acts.append(clr, pop);
+  if (variant === 'card') {
+    acts.append(mk('i-x', 'Close the command box (Esc)', () => shSetOpen(projectId, false)));
+  }
+  bar.append(cwd, status, acts);
+
+  /* the log */
+  const log = h('div', 'sh-log mono');
+  log.setAttribute('role', 'log');
+  log.setAttribute('aria-live', 'polite');
+  log.setAttribute('aria-label', 'Command output');
+  log.tabIndex = -1;
+
+  /* the input row */
+  const form = h('form', 'sh-row');
+  form.setAttribute('autocomplete', 'off');
+  const ps = h('span', 'sh-prompt mono', '$');
+  const input = h('input', 'sh-in mono');
+  input.type = 'text';
+  input.spellcheck = false;
+  input.autocapitalize = 'off';
+  input.setAttribute('autocorrect', 'off');
+  input.dataset.part = 'sh-in-' + variant;
+  input.setAttribute('aria-label', 'Command to run in this project');
+  const go = h('button', 'sh-go');
+  go.type = 'submit';
+  form.append(ps, input, go);
+
+  root.append(bar, log, form);
+  v.node = root;
+
+  const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 32;
+
+  // A card repaint detaches this node for a moment, and a detached element
+  // forgets its scroll position. Remember it so reattaching puts you back.
+  v.stick = true; v.scrollPos = 0;
+  log.addEventListener('scroll', () => {
+    if (!log.isConnected || !log.clientHeight) return;
+    v.stick = nearBottom(); v.scrollPos = log.scrollTop;
+  }, { passive: true });
+  v.restoreScroll = () => { log.scrollTop = v.stick ? log.scrollHeight : v.scrollPos; };
+
+  const paintState = () => {
+    const d = v.data;
+    const running = d && d.running;
+    root.classList.toggle('is-running', !!running);
+    clear(cwd);
+    const projName = (state.byId.get(projectId) || {}).name || projectId;
+    cwd.append(h('span', null, d && d.rel ? projName + '/' + d.rel : projName));
+    cwd.disabled = !(d && d.rel) || !!running;
+    clear(status);
+    if (running) {
+      status.append(h('span', 'sh-pip'), h('span', null, 'running'));
+    } else if (d && d.last) {
+      const c = d.last.exitCode;
+      if (d.last.stopped) status.append(h('span', null, 'stopped'));
+      else if (c === 0) status.append(h('span', 'is-ok', 'exit 0'));
+      else status.append(h('span', 'is-bad', c != null ? 'exit ' + c : 'ended'));
+    }
+    clear(go);
+    if (running) {
+      go.append(icon('i-stop'), h('span', null, 'Stop'));
+      go.title = 'Stop the running command (Ctrl-C)';
+      go.classList.add('is-stop');
+      input.placeholder = 'Type here to answer the running command';
+      ps.textContent = '›';
+    } else {
+      go.append(icon('i-play'), h('span', null, 'Run'));
+      go.title = 'Run the command (Enter)';
+      go.classList.remove('is-stop');
+      input.placeholder = variant === 'card'
+        ? 'Type a command, e.g. git status'
+        : 'Type a command and press Enter. ↑ and ↓ walk through earlier ones.';
+      ps.textContent = '$';
+    }
+  };
+
+  const paintLog = (lines) => {
+    clear(log);
+    if (!lines.length) {
+      log.append(h('div', 'sh-l is-hint',
+        'Commands run in this project’s folder through your login shell, the same as a new '
+        + 'Terminal tab. A cd carries over to the next command. For a long session, Pop out.'));
+    }
+    for (const l of lines.slice(-SH_DOM_MAX[variant])) log.append(shLine(l));
+    log.scrollTop = log.scrollHeight;
+  };
+
+  const appendLines = (lines) => {
+    const stick = nearBottom();
+    const hint = log.querySelector('.is-hint');
+    if (hint) hint.remove();
+    for (const l of lines) {
+      if (v.data && l.n <= v.data.seq) continue;
+      log.append(shLine(l));
+      if (v.data) v.data.seq = l.n;
+    }
+    while (log.childElementCount > SH_DOM_MAX[variant]) log.firstElementChild.remove();
+    if (stick) log.scrollTop = log.scrollHeight;
+  };
+
+  v.connect = () => {
+    if (v.es || v.closed) return;
+    const src = new EventSource(shApi(projectId, 'stream'));
+    v.es = src;
+    const mine = () => v.es === src && !v.closed;
+    src.addEventListener('hello', (ev) => {
+      if (!mine()) return;
+      v.attempt = 0;
+      try { v.data = JSON.parse(ev.data).shell; } catch { return; }
+      paintLog(v.data.lines || []);
+      paintState();
+    });
+    src.addEventListener('lines', (ev) => {
+      if (!mine()) return;
+      let d; try { d = JSON.parse(ev.data); } catch { return; }
+      appendLines(d.lines || []);
+    });
+    src.addEventListener('state', (ev) => {
+      if (!mine()) return;
+      let d; try { d = JSON.parse(ev.data).shell; } catch { return; }
+      const seq = v.data ? v.data.seq : 0;
+      v.data = Object.assign({}, d, { seq: Math.max(seq, 0) });
+      paintState();
+    });
+    src.addEventListener('ping', () => {
+      // The project page rebuilds on navigation: a console nobody can see
+      // stops listening the next time the server pings it.
+      if (mine() && variant === 'full' && !root.isConnected) v.close();
+    });
+    src.addEventListener('error', () => {
+      if (!mine()) return;
+      try { src.close(); } catch { /* ignore */ }
+      v.es = null;
+      const wait = SH_BACKOFF[Math.min(v.attempt, SH_BACKOFF.length - 1)];
+      v.attempt += 1;
+      v.esTimer = setTimeout(() => { v.esTimer = 0; v.connect(); }, wait);
+    });
+  };
+
+  v.close = () => {
+    v.closed = true;
+    if (v.esTimer) { clearTimeout(v.esTimer); v.esTimer = 0; }
+    if (v.es) { try { v.es.close(); } catch { /* ignore */ } v.es = null; }
+  };
+
+  v.clear = () => {
+    shPost(projectId, 'clear').catch(() => {});
+    input.focus();
+  };
+
+  v.focus = () => { try { input.focus({ preventScroll: true }); } catch { input.focus(); } };
+
+  const submit = async () => {
+    const text = input.value;
+    const running = v.data && v.data.running;
+    if (running) {
+      input.value = '';
+      try { await shPost(projectId, 'input', { text }); }
+      catch (err) { log.append(shLine({ k: 'sys', t: err.message })); log.scrollTop = log.scrollHeight; }
+      return;
+    }
+    const cmd = text.trim();
+    if (!cmd) return;
+    input.value = '';
+    v.histPos = -1;
+    shRemember(projectId, cmd);
+    try { await shPost(projectId, 'run', { command: cmd }); }
+    catch (err) {
+      input.value = cmd;
+      wbToast('Could not run that - ' + err.message, 'bad');
+      announce('Could not run that. ' + err.message);
+    }
+  };
+
+  const stopIt = () => shPost(projectId, 'stop').catch(() => {});
+
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (v.data && v.data.running && ev.submitter === go) { stopIt(); return; }
+    submit();
+  });
+
+  cwd.addEventListener('click', (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    shPost(projectId, 'home').catch(() => {});
+    v.focus();
+  });
+
+  input.addEventListener('keydown', (ev) => {
+    if (ev.key === 'c' && ev.ctrlKey && !ev.metaKey && v.data && v.data.running) {
+      ev.preventDefault(); stopIt(); return;
+    }
+    if (ev.key === 'l' && ev.ctrlKey && !ev.metaKey) { ev.preventDefault(); v.clear(); return; }
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      if (variant === 'card') { shSetOpen(projectId, false); return; }
+      input.blur();
+      return;
+    }
+    if ((ev.key === 'ArrowUp' || ev.key === 'ArrowDown') && !(v.data && v.data.running)) {
+      const hist = shHistory(projectId);
+      if (!hist.length) return;
+      ev.preventDefault();
+      if (v.histPos === -1) v.draft = input.value;
+      if (ev.key === 'ArrowUp') v.histPos = v.histPos === -1 ? hist.length - 1 : Math.max(0, v.histPos - 1);
+      else v.histPos = v.histPos === -1 ? -1 : v.histPos + 1;
+      if (v.histPos >= hist.length) v.histPos = -1;
+      input.value = v.histPos === -1 ? v.draft : hist[v.histPos];
+      const end = input.value.length;
+      requestAnimationFrame(() => input.setSelectionRange(end, end));
+    }
+  });
+
+  // Clicking anywhere in the output puts you back at the prompt, unless you
+  // are selecting text to copy.
+  log.addEventListener('mouseup', () => {
+    const sel = window.getSelection && window.getSelection();
+    if (!sel || sel.isCollapsed) v.focus();
+  });
+  // Inside a card nothing here should open the project.
+  for (const evName of ['click', 'mousedown']) {
+    root.addEventListener(evName, (ev) => ev.stopPropagation());
+  }
+
+  paintState();
+  paintLog([]);
+  return v;
+}
+
+/* ── card: the toggle and the drawer ─────────────────────────────────── */
+
+function shSetOpen(projectId, on) {
+  const card = state.cards.get(projectId);
+  if (on) {
+    sh.open.add(projectId);
+    let v = sh.cards.get(projectId);
+    if (!v || v.closed) { v = shConsole(projectId, 'card'); sh.cards.set(projectId, v); }
+    v.connect();
+    if (card) { shAttach(card, projectId); v.focus(); }
+  } else {
+    sh.open.delete(projectId);
+    const v = sh.cards.get(projectId);
+    if (v) { v.close(); v.node.remove(); sh.cards.delete(projectId); }
+    if (card) {
+      const t = card.querySelector('.sh-toggle');
+      if (t) { t.setAttribute('aria-expanded', 'false'); t.classList.remove('is-on'); t.focus({ preventScroll: true }); }
+      card.classList.remove('has-sh');
+    }
+  }
+}
+
+function shAttach(card, projectId) {
+  const v = sh.cards.get(projectId);
+  if (!v) return;
+  if (v.node.parentNode !== card) { card.append(v.node); v.restoreScroll(); }
+  card.classList.add('has-sh');
+  const t = card.querySelector('.sh-toggle');
+  if (t) { t.setAttribute('aria-expanded', 'true'); t.classList.add('is-on'); }
+}
+
+function shDecorateCard(card, p) {
+  try {
+    const head = card.querySelector('.card-head');
+    if (!head || head.querySelector('.sh-toggle')) return;
+    const b = h('button', 'sh-toggle');
+    b.type = 'button';
+    b.dataset.part = 'sh-toggle';
+    b.setAttribute('aria-expanded', 'false');
+    b.setAttribute('aria-label', 'Command box for ' + (p.name || p.id));
+    b.title = 'Run a command in this project. Option-click opens a Terminal window instead.';
+    b.append(icon('i-terminal'));
+    b.addEventListener('click', (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      if (ev.altKey) { shPopOut(p.id); return; }
+      shSetOpen(p.id, !sh.open.has(p.id));
+    });
+    const open = head.querySelector('.wb-open');
+    if (open) head.insertBefore(b, open); else head.append(b);
+    card.classList.remove('has-sh');
+    if (sh.open.has(p.id)) shAttach(card, p.id);
+  } catch { /* the dashboard must survive a Shell failure */ }
+}
+
+/* ── project page: the Terminal panel and the Open-row button ────────── */
+
+function shPanel(d) {
+  if (sh.detail) { sh.detail.close(); sh.detail = null; }
+  const p = panel('Terminal', 'i-terminal', null);
+  p.classList.add('sh-panel');
+  const v = shConsole(d.id, 'full');
+  sh.detail = v;
+  p._body.append(v.node);
+  v.connect();
+  return p;
+}
+
+function shOpenRowButton(d) {
+  const b = h('button', 'btn sh-popbtn');
+  b.type = 'button';
+  b.append(icon('i-terminal'), h('span', null, 'Terminal'));
+  b.title = 'Open a Terminal window in this project';
+  b.addEventListener('click', (ev) => { ev.preventDefault(); shPopOut(d.id); });
+  return b;
 }
