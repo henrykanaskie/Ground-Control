@@ -10,8 +10,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { measureShape, validateShape, validateSystem } from '../lib/generate.js';
-import { stylesheet } from '../lib/artifact-parts.js';
+import { measureShape, validateShape, validateSystem, rateLimited } from '../lib/generate.js';
+import { stylesheet, SHAPES } from '../lib/artifact-parts.js';
 import {
   HOUSE_STYLE, DECISIONS, PREFLIGHT, VOCABULARY,
   authoringPrompt, designPrompt, codePrompt, systemPrompt,
@@ -166,7 +166,14 @@ test('the reveal and the decision card survive print and dark mode', () => {
 
 /* ---- the system design document ------------------------------------ */
 
-const MAP_FIG = '<figure class="dia" data-system="map"><div class="diawrap"><svg></svg></div></figure>';
+const node = (shape, slug, label, sub = 'server.js') =>
+  `<a href="#c-${slug}"><g data-shape="${shape}" transform="translate(0 0)"><rect class="dbox"/>`
+  + `<text class="dlabel" x="14" y="28">${label}</text><text class="dsub" x="14" y="46">${sub}</text></g></a>`;
+const card = (slug) => `<section class="comp" id="c-${slug}"><h3>${slug}</h3></section>`;
+const MAP_FIG = '<figure class="dia" data-system="map" id="system-map"><div class="diawrap"><svg>'
+  + node('service', 'router', 'Request router') + node('memory', 'cache', 'Short-term cache', 'getScan(), 30 s')
+  + '<g data-legend><g transform="translate(0 0) scale(.25)"><rect class="dbox"/></g></g>'
+  + '</svg></div></figure>' + card('router') + card('cache');
 const TRACE_FIG = '<figure class="dia" data-system="trace"><div class="diawrap"><svg></svg></div></figure>';
 const ALT_FIG = '<figure class="dia" data-system="alternative"><div class="diawrap"><svg></svg></div></figure>';
 const CARD = '<div class="decide"><h3 class="dq">Why X?</h3></div>';
@@ -188,7 +195,37 @@ test('a system design document without its map is not one', () => {
   assert.equal(v.ok, false);
   assert.match(v.problems[0], /no system map/);
   assert.equal(validateSystem(measureShape(MAP_FIG + PROSE(3))).ok, true, 'a short page needs only the map');
-  assert.match(validateSystem(measureShape(MAP_FIG + MAP_FIG + PROSE(3))).problems[0], /exactly one/);
+  assert.ok(validateSystem(measureShape(MAP_FIG + MAP_FIG + PROSE(3))).problems.some((p) => /exactly one/.test(p)));
+});
+
+test('the system map draws kinds, not identical boxes, and says which is which', () => {
+  const plain = '<figure class="dia" data-system="map"><svg><rect class="dbox"/></svg></figure>';
+  assert.match(validateSystem(measureShape(plain)).problems[0], /draws every component the same way/);
+  const noLegend = MAP_FIG.replace(/<g data-legend>[\s\S]*?<\/g><\/g>/, '');
+  assert.match(validateSystem(measureShape(noLegend)).problems[0], /no legend/);
+  const s = measureShape(MAP_FIG);
+  assert.equal(s.mapShapeKinds, 2);
+  assert.equal(s.mapComponents, 2, 'the legend copies carry no data-shape and are not components');
+});
+
+test('every component on the map can be clicked, and lands on a card', () => {
+  const s = measureShape(MAP_FIG);
+  assert.equal(s.mapLinked, 2);
+  assert.equal(s.componentCards, 2);
+  const dead = MAP_FIG.replace(card('cache'), '');
+  const v = validateSystem(measureShape(dead));
+  assert.ok(v.problems.some((p) => /1 of the 2 components .* cannot be clicked \(1 link to a card that does not exist\)/.test(p)));
+  const unlinked = MAP_FIG.replace('<a href="#c-router">', '').replace('</g></a>', '</g>');
+  assert.ok(validateSystem(measureShape(unlinked)).problems.some((p) => /cannot be clicked/.test(p)));
+});
+
+test('map labels name roles, not files', () => {
+  // The reader is learning the general building blocks; a map labelled with
+  // file names teaches nothing they can carry to another system.
+  const named = MAP_FIG.replace('>Request router<', '>server.js<').replace('>Short-term cache<', '>getScan()<');
+  const v = validateSystem(measureShape(named));
+  assert.ok(v.problems.some((p) => /are file or function names/.test(p)));
+  assert.equal(measureShape(MAP_FIG).mapFileLabels, 0, 'file names in the sub-label are expected, not counted');
 });
 
 test('a long system design document must trace a request and weigh choices', () => {
@@ -214,6 +251,22 @@ test('the system prompt keeps its accuracy rules and its required diagrams', () 
   assert.match(p, /No invented measurements/);
   assert.match(p, /what each alternative would actually\s+mean for this system/);
   assert.match(p, /what breaks first/i);
+  // Interview prep: roles first, specifics second, and every box clickable.
+  assert.match(p, /label is its general role/);
+  assert.match(p, /every component is clickable/);
+  assert.match(p, /section class="comp"/);
+  assert.match(p, /In an interview/);
+  assert.match(p, /vocabulary table/);
+});
+
+test('the house style teaches every component shape with its template', () => {
+  for (const s of SHAPES) {
+    assert.ok(HOUSE_STYLE.includes(`data-shape="${s.id}"`), `${s.id} is not taught`);
+    assert.ok(!/#[0-9a-f]{3,6}\b/i.test(s.svg), `${s.id} carries a literal colour`);
+  }
+  const css = stylesheet();
+  assert.match(css, /figure\.dia \.dglyph\{/);
+  assert.match(css, /section\.comp:target\{/);
 });
 
 test('the boundary zones the system map draws are styled for both themes', () => {
@@ -221,4 +274,13 @@ test('the boundary zones the system map draws are styled for both themes', () =>
   assert.match(css, /figure\.dia \.dzone\{/);
   assert.match(css, /figure\.dia \.dzone\.t\{/);
   assert.ok(HOUSE_STYLE.includes('dzone'), 'the zones are not taught in the house style');
+});
+
+test('a rate-limit warning is not a rate limit', () => {
+  // "allowed_warning" arrives mid-turn when usage is high; the turn still
+  // finishes. Treating it as a limit discarded a finished document.
+  assert.equal(rateLimited('allowed'), false);
+  assert.equal(rateLimited('allowed_warning'), false);
+  assert.equal(rateLimited(undefined), false);
+  assert.equal(rateLimited('rejected'), true);
 });

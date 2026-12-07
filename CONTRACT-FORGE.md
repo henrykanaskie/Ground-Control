@@ -850,6 +850,29 @@ honest alternative to draw. A miss is repaired in the same session for up to
 `WHOLE_ROUNDS` rounds, a round kept only if it fixes something without losing
 more than 15% of the words; anything left becomes an `issues` entry (§4.9).
 
+**Built for learning system design, interview prep included.** The map speaks
+the general vocabulary first and this codebase second: every label is a
+component's general role ("request router", "short-term cache", "job queue"),
+every sub-label the specific file or setting. Each component is drawn in its
+**component shape** (below) and wrapped in a link to a `section.comp` card:
+what this kind of component is in general, what it is here, why it is here,
+what it talks to, what is usually used for the role (Redis, Postgres, Kafka,
+an API gateway), and how to name and defend it in an interview. A vocabulary
+table then maps the standard building blocks (load balancer, cache, queue,
+CDN, ...) onto this system, or says what requirement would bring each in.
+
+**Component shapes** (`SHAPES` in `lib/artifact-parts.js`, taught to every kind
+through the house style's DIAGRAMS section): service, separate process, durable
+store (cylinder), in-memory state, file, queue, client UI (browser window),
+program/CLI, external service (cloud), person, check/gate. Each is a fixed
+template in a 160 x 64 cell, placed with one translate and marked
+`data-shape`; strokes and fills come from classes (`dbox`, `dglyph`), so both
+themes work. A map using two or more shapes carries a `g[data-legend]`.
+
+`validateSystem` also counts, inside the map: at least two shape kinds; a
+legend; every `data-shape` component linked to a card that exists on the page;
+and no more than half the labels being file or function names.
+
 The base stylesheet gained `.dzone` (a dashed boundary drawn around boxes that
 share a process, machine or network), `.dzone.t` (a trust boundary) and
 `.dzlabel`, because a system map without its boundaries hides half of what it
