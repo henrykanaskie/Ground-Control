@@ -30,13 +30,14 @@ Two tiers, and **for the onboarding kind the deterministic tier always exists**:
 
 (`CONTRACT-LOCAL.md` adds a third tier, `local`, on the same axis.)
 
-Three kinds:
+Four kinds:
 
 | Kind | Tiers | Produces |
 |---|---|---|
 | `onboarding` (default) | any tier | The document above: what this project is, how to run it, where to start, what will bite you. For a developer who has to **operate** the codebase. |
 | `design` | `authored` only | A design-rationale document: why the codebase is built the way it is, the decisions, the forces behind them, the alternatives rejected, what each one costs. For a developer who wants to **learn** from the codebase. |
 | `code` | `authored` only | A code breakdown: the syntax, idioms, libraries and services this project actually uses. For a developer who wants to **read** this code fluently and write code that fits in. Saves as `CODE.html`. |
+| `system` | `authored` only | A system design case study: the system map (every running component, store and external party, every arrow labelled with mechanism and payload), one request traced end to end, the system-design concepts it exercises, every technology and design choice with its alternatives and what each would mean here, what breaks first under growing load, how each seam fails, and redesign exercises. For a developer who wants to **learn system design** from a real system. Saves as `SYSTEM.html`. §7d. |
 
 **Hard rule: every kind except `onboarding` requires the `authored` tier.**
 This is a deliberate exception to the guarantee stated above.
@@ -806,6 +807,56 @@ page; "this code is plain and uses no unusual constructs" is a finding.
 
 ---
 
+## 7d. The system design document - `systemPrompt` (Agent F)
+
+```js
+export function systemPrompt({ brief, project, audience }) -> string
+```
+
+Sibling to the other three; authored tier only. Its brief carries **both** the
+`design` block (§3b: stated reasons and named constants give its trade-offs
+their numbers) and the `code` block (§3c: imports, hostnames and environment
+variable names are the seams), rendered under the design budget and shedding
+plan, whose later levels also cap the library and construct lists.
+
+The rationale document asks "why is *this* codebase built this way?" and is
+deliberately short when little reasoning is recorded. This one uses the
+codebase as a worked example to **teach system design**, and most of its
+substance is analysis (§7a: what technologies and shapes are, true
+everywhere), so it stays rich for a repository that wrote nothing down.
+
+**Its defining failure mode is the invented architecture**: a box on the map
+that does not run, an arrow that carries nothing, a "cache layer" drawn
+because systems usually have one. A wrong diagram teaches a wrong system with
+total authority. So:
+
+- Every box names the file or configuration that makes it real; an external
+  party gets a box only once the line that talks to it is found.
+- Every arrow states its mechanism (HTTP, SSE, pipe, file, signal, call) and
+  its payload.
+- Motive needs evidence, analysis does not (§7a). Alternatives are analysis,
+  and each says concretely what it would mean *here*: what you would add, gain,
+  and lose.
+- Every counterfactual is labelled "Hypothetical" and drawn with `dbox.q`.
+- No invented measurements: numbers in the code are quoted with their file;
+  general orders of magnitude are labelled as such.
+
+**Counted** (`validateSystem` in `lib/generate.js`, on the shape report): exactly
+one `figure.dia[data-system="map"]` always; past 1200 words, also a
+`figure[data-system="trace"]` sequence diagram and at least two weighed choices
+(`.decide` or `table.vs`). The `data-system="alternative"` diagram is asked for
+and counted but never gated: a system whose choices were all forced has no
+honest alternative to draw. A miss is repaired in the same session for up to
+`WHOLE_ROUNDS` rounds, a round kept only if it fixes something without losing
+more than 15% of the words; anything left becomes an `issues` entry (§4.9).
+
+The base stylesheet gained `.dzone` (a dashed boundary drawn around boxes that
+share a process, machine or network), `.dzone.t` (a trust boundary) and
+`.dzlabel`, because a system map without its boundaries hides half of what it
+is teaching.
+
+---
+
 ## 8. Deterministic artifact - `lib/artifact-template.js` (Agent F)
 
 ```js
@@ -856,7 +907,7 @@ On the project detail view, a **Forge** panel:
   returns `409 exists`. On success, show where it was written and refresh the
   project so the new doc appears.
 - Failures render the reason plainly and offer Retry and Use data-only artifact.
-  For a failed **design** job, offer Retry only: data-only is not an option for
+  For a failed **design**, **code** or **system** job, offer Retry only: data-only is not an option for
   that kind, and must not be presented as one. Never show a spinner with no
   terminal state.
 

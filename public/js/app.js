@@ -569,6 +569,7 @@ const FORGE_BADGE = {
   onboarding: { icon: 'i-hammer',  verb: 'forging',  label: 'building the onboarding document' },
   design:     { icon: 'i-compass', verb: 'drafting', label: 'building the design rationale' },
   code:       { icon: 'i-code',    verb: 'reading',  label: 'building the code breakdown' },
+  system:     { icon: 'i-layers',  verb: 'mapping',  label: 'building the system design document' },
 };
 
 function forgeBadge(f) {
@@ -2452,6 +2453,13 @@ function paintForgeIdle(st, box) {
   codeOpt.disabled = !ready;
   if (!ready) codeOpt.title = 'Needs the authored tier: the claude CLI isn’t available on this machine.';
   kind.append(codeOpt);
+  // Teaches system design with this project as the case study: the system
+  // map, the choices at every box and arrow, the alternatives, what breaks.
+  // Authored-only for the same reason: every box must be checked against code.
+  const systemOpt = new Option('System design: the architecture, its choices and trade-offs', 'system');
+  systemOpt.disabled = !ready;
+  if (!ready) systemOpt.title = 'Needs the authored tier: the claude CLI isn’t available on this machine.';
+  kind.append(systemOpt);
   kind.value = st.controls.kind;
   kind.addEventListener('change', () => {
     st.controls.kind = kind.value;
@@ -2462,7 +2470,7 @@ function paintForgeIdle(st, box) {
 
   /* tier: a design rationale is authored-only, so the other two are off for it */
   const designOnly = st.controls.kind !== 'onboarding';
-  const designOnlyWhy = 'A design rationale has to be checked against the code, so only the authored tier can write one.';
+  const designOnlyWhy = `A ${kindLabel(st.controls.kind)} has to be checked against the code, so only the authored tier can write one.`;
   const tierField = forgeField('Tier', 'forge-tier-' + st.id);
   const tier = h('select', null);
   tier.id = 'forge-tier-' + st.id;
@@ -2604,7 +2612,8 @@ function billingNote() {
 function kindLabel(kind) {
   return kind === 'design' ? 'design rationale'
     : kind === 'code' ? 'code breakdown'
-      : 'onboarding';
+      : kind === 'system' ? 'system design document'
+        : 'onboarding';
 }
 
 /** Human label for a tier, in tags and summaries. */
@@ -2944,8 +2953,8 @@ function paintForgeEnded(st, box) {
   actions.append(retry);
 
   const wasAuthored = (job.tier || st.controls.tier) !== 'template';
-  const isDesign = (job.kind || st.controls.kind) === 'design';
-  if (wasAuthored && !isDesign) {
+  const authoredOnly = (job.kind || st.controls.kind) !== 'onboarding';
+  if (wasAuthored && !authoredOnly) {
     const fallback = h('button', 'btn', 'Use data-only artifact');
     fallback.type = 'button';
     fallback.title = 'Built from repository facts alone: no model, always available.';

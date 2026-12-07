@@ -921,7 +921,7 @@ async function forgeGenerate(req, res) {
   // documents must be checkable against the real source, and only the authored
   // tier can read it (CONTRACT-FORGE.md §0).
   if (kind !== 'onboarding' && tier !== 'authored') {
-    const what = kind === 'design' ? 'design rationale document' : 'code breakdown';
+    const what = jobslib.labelForKind(kind);
     return sendJSON(res, 400, {
       error: `The ${what} requires the authored tier. It has to be checked against the actual code: the data-only tier involves no model at all, and the local tier writes from the brief alone with no access to the repository.`,
       kind,
@@ -1002,6 +1002,7 @@ async function forgeGenerate(req, res) {
     jobslib.appendProgress(job.id,
       kind === 'design' ? `gathering ${project.name}'s recorded reasoning`
         : kind === 'code' ? `mapping ${project.name}'s code surface`
+          : kind === 'system' ? `mapping ${project.name}'s components, stores and seams`
           : `gathering facts about ${project.name}`);
     let brief;
     try {
@@ -1014,7 +1015,14 @@ async function forgeGenerate(req, res) {
       });
     }
     if (jobslib.get(job.id) && jobslib.get(job.id).state === 'cancelled') return;
-    if (kind === 'code' && brief.code) {
+    if (kind === 'system' && brief.code && brief.design) {
+      const c = brief.code;
+      const d = brief.design;
+      jobslib.appendProgress(job.id,
+        `brief ready: ${c.imports.length} external librar(ies), ${c.hosts.length} external host(s), `
+        + `${c.envVars.length} environment variable(s), ${d.designDocs.length} design document(s), `
+        + `${d.constants.length} constant(s)`);
+    } else if (kind === 'code' && brief.code) {
       const c = brief.code;
       jobslib.appendProgress(job.id,
         `brief ready: ${c.imports.length} external librar(ies), ${c.constructs.length} construct(s), `

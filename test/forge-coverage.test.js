@@ -16,7 +16,7 @@ import { cleanupFixtures } from './helpers.js';
 import { briefToMarkdown, COVERAGE_MAX_PARTS } from '../lib/brief.js';
 import { renderArtifact } from '../lib/artifact-template.js';
 import { coverageTable } from '../lib/artifact-parts.js';
-import { authoringPrompt, designPrompt, codePrompt } from '../lib/house-style.js';
+import { authoringPrompt, designPrompt, codePrompt, systemPrompt } from '../lib/house-style.js';
 import {
   measureCoverage, validateCoverage, coverageAppendix, spliceIntoMain, cleanFragment, repairPrompt,
   claudeAvailable, COVERAGE_ROUNDS,
@@ -90,10 +90,10 @@ test('a sprawling repository still yields a bounded, complete map', async () => 
 
 /* ---- the prompts ask for it ---------------------------------------- */
 
-test('all three prompts carry the coverage block and the map as a checklist', async () => {
+test('every prompt carries the coverage block and the map as a checklist', async () => {
   const { brief, project: p } = await briefFor(DEMO);
   const b = Object.assign({}, brief, { markdown: briefToMarkdown(brief) });
-  for (const [kind, build] of [['onboarding', authoringPrompt], ['design', designPrompt], ['code', codePrompt]]) {
+  for (const [kind, build] of [['onboarding', authoringPrompt], ['design', designPrompt], ['code', codePrompt], ['system', systemPrompt]]) {
     const prompt = build({ brief: b, project: p });
     assert.ok(prompt.includes('EVERY PART OF THE PROJECT, AT THE DEPTH IT DESERVES'), `${kind} lost the coverage block`);
     assert.ok(prompt.includes('data-part="<id>"'), `${kind} does not say how to mark a part`);

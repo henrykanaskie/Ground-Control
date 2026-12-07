@@ -10,11 +10,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { measureShape, validateShape } from '../lib/generate.js';
+import { measureShape, validateShape, validateSystem } from '../lib/generate.js';
 import { stylesheet } from '../lib/artifact-parts.js';
 import {
   HOUSE_STYLE, DECISIONS, PREFLIGHT, VOCABULARY,
-  authoringPrompt, designPrompt, codePrompt,
+  authoringPrompt, designPrompt, codePrompt, systemPrompt,
 } from '../lib/house-style.js';
 
 const PROSE = (n, words = 60) =>
@@ -89,9 +89,9 @@ test('headings alone do not rescue a wall of text', () => {
 
 /* ---- the prompts carry the material -------------------------------- */
 
-const KINDS = [['onboarding', authoringPrompt], ['design', designPrompt], ['code', codePrompt]];
+const KINDS = [['onboarding', authoringPrompt], ['design', designPrompt], ['code', codePrompt], ['system', systemPrompt]];
 
-test('all three documents share the decisions, vocabulary and preflight blocks', () => {
+test('every document kind shares the decisions, vocabulary and preflight blocks', () => {
   // The vocabulary discipline used to live inline in the onboarding prompt and
   // nowhere else, which left the design and code documents free to assume the
   // reader already knew every term. The reader asking for a design document is
@@ -162,4 +162,63 @@ test('the reveal and the decision card survive print and dark mode', () => {
   const components = css.slice(css.indexOf('*{box-sizing'), css.indexOf('@media print'));
   const literals = components.match(/#[0-9a-fA-F]{3,8}\b/g) || [];
   assert.deepEqual(literals, [], 'a hard-coded colour in a component rule is invisible in one theme');
+});
+
+/* ---- the system design document ------------------------------------ */
+
+const MAP_FIG = '<figure class="dia" data-system="map"><div class="diawrap"><svg></svg></div></figure>';
+const TRACE_FIG = '<figure class="dia" data-system="trace"><div class="diawrap"><svg></svg></div></figure>';
+const ALT_FIG = '<figure class="dia" data-system="alternative"><div class="diawrap"><svg></svg></div></figure>';
+const CARD = '<div class="decide"><h3 class="dq">Why X?</h3></div>';
+
+test('measureShape counts the system map, the trace and the alternatives', () => {
+  const s = measureShape(MAP_FIG + TRACE_FIG + ALT_FIG + ALT_FIG + '<div class="tw"><table class="vs"></table></div>');
+  assert.equal(s.systemMaps, 1);
+  assert.equal(s.traces, 1);
+  assert.equal(s.alternatives, 2);
+  assert.equal(s.comparisons, 1);
+  assert.equal(s.diagrams, 4, 'the named figures are still diagrams');
+});
+
+test('a system design document without its map is not one', () => {
+  // The map is what every later section refers back to. Short or long, a page
+  // without one is a different document.
+  const short = measureShape(PROSE(3));
+  const v = validateSystem(short);
+  assert.equal(v.ok, false);
+  assert.match(v.problems[0], /no system map/);
+  assert.equal(validateSystem(measureShape(MAP_FIG + PROSE(3))).ok, true, 'a short page needs only the map');
+  assert.match(validateSystem(measureShape(MAP_FIG + MAP_FIG + PROSE(3))).problems[0], /exactly one/);
+});
+
+test('a long system design document must trace a request and weigh choices', () => {
+  const long = PROSE(30);   // 1800 words
+  const bare = validateSystem(measureShape(MAP_FIG + long));
+  assert.equal(bare.ok, false);
+  assert.ok(bare.problems.some((p) => /end to end/.test(p)), 'no trace was not caught');
+  assert.ok(bare.problems.some((p) => /fewer than two/.test(p)), 'no weighed choices was not caught');
+  assert.equal(validateSystem(measureShape(MAP_FIG + TRACE_FIG + CARD + CARD + long)).ok, true);
+  // The hypothetical alternative is asked for, never gated: a system whose
+  // choices were all forced has no honest alternative to draw.
+  assert.equal(validateSystem(measureShape(MAP_FIG + TRACE_FIG + CARD + '<table class="vs"></table>' + long)).ok, true);
+});
+
+test('the system prompt keeps its accuracy rules and its required diagrams', () => {
+  const p = systemPrompt({ brief: { markdown: '#x' }, project: { name: 's', path: '/tmp/s' } });
+  for (const marker of ['data-system="map"', 'data-system="trace"', 'data-system="alternative"']) {
+    assert.ok(p.includes(marker), `the prompt no longer asks for ${marker}`);
+  }
+  assert.match(p, /Every box on the system map exists in this repository/);
+  assert.match(p, /Motive needs evidence; analysis does not/);
+  assert.match(p, /Counterfactuals are labelled as counterfactuals/);
+  assert.match(p, /No invented measurements/);
+  assert.match(p, /what each alternative would actually\s+mean for this system/);
+  assert.match(p, /what breaks first/i);
+});
+
+test('the boundary zones the system map draws are styled for both themes', () => {
+  const css = stylesheet();
+  assert.match(css, /figure\.dia \.dzone\{/);
+  assert.match(css, /figure\.dia \.dzone\.t\{/);
+  assert.ok(HOUSE_STYLE.includes('dzone'), 'the zones are not taught in the house style');
 });
