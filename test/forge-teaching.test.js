@@ -13,7 +13,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { cleanupFixtures } from './helpers.js';
-import { teachingReport, parseReview, reviewPrompt, REVIEW_TITLE } from '../lib/teaching.js';
+import { teachingReport, parseReview, reviewPrompt, REVIEW_TITLE, locateClaim } from '../lib/teaching.js';
 import { MAX_EXTRA_TURNS, TEACHING_ROUNDS, teachingRepairPrompt, repairMechanically, validateHtml } from '../lib/generate.js';
 import { authoringPrompt } from '../lib/house-style.js';
 import {
@@ -372,4 +372,30 @@ test('a garbled or hostile review degrades to the deterministic checks, safely',
     assert.ok(job.teaching.rubric.reason);
     assert.ok(!staged.includes('alert(1)'), 'reviewer output reached the page');
   }
+});
+
+/* ---- citations that are real but are not files in the repository ---- */
+
+test('a real citation is never called invented because it is not a plain file', () => {
+  // A real system design document lost three repair rounds to these: the
+  // reviewer scored the part 5/5 for accuracy while the checker called its
+  // routes and file:line citations inventions.
+  const files = new Map([
+    ['server.js', "if (pathname === '/api/projects') {}\nconst CLAUDE = path.join(os.homedir(), '.claude', 'projects');\nfs.writeFileSync(path.join(dir, 'sources.json'))"],
+    ['lib/scan.js', 'export function scanRoot() {}'],
+    ['public/js/app.js', "location.hash = '#/p/' + id; new EventSource('/api/stream');"],
+  ]);
+  const corpus = { files, owner: new Map(), root: null, capped: false };
+  const part = { id: 'server-js', scope: ['server.js'] };
+  const where = (token) => locateClaim({ kind: 'path', token }, part, corpus);
+
+  assert.equal(where('lib/scan.js:108'), 'elsewhere', 'a file:line citation is a citation of the file');
+  assert.equal(where('server.js:12-40'), 'own');
+  assert.equal(where('/api/projects'), 'own', 'a route the server matches is in the server');
+  assert.equal(where('/js/app.js'), 'elsewhere', 'a URL path to a served file');
+  assert.equal(where('#/p/<id>'), 'elsewhere', 'a pattern with a placeholder');
+  assert.equal(where('sources.json'), 'own', 'a file the program writes at run time');
+  assert.equal(where('~/.claude/projects'), 'own', 'a path built with path.join');
+  assert.equal(where('/api/nowhere/at/all'), 'unverifiable', 'an unplaceable route is not proof of invention');
+  assert.equal(where('lib/imaginary.js'), 'invented', 'a plain relative path that is not there still is');
 });

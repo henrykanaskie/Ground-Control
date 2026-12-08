@@ -483,7 +483,7 @@ elsewhere on the page is part of its teaching.
 
 | Check | Passes when | Required for |
 |---|---|---|
-| **grounding** | at least one claim is found in the part's **own** files (its `scope`, §3d): an identifier in `<code>` (camelCase, snake_case, dotted, called `()` or a CONSTANT, not an English word), a path in `<code>` (`looksLikePath` from lib/local.js), or a line of a `<pre>` excerpt that appears verbatim in the file; **and** no claim is *invented*: a `<code>` identifier found in no file on the map, a path that does not exist (`existsInProject`), or a multi-line excerpt none of whose lines exist. Names inside a decision card's alternatives (`ul.dalts`) or a `table.vs` are not read as claims, because they are what the repository did *not* use. A name only checkable past the 12 MB read cap is "unverifiable", never "invented". | core, supporting |
+| **grounding** | at least one claim is found in the part's **own** files (its `scope`, §3d): an identifier in `<code>` (camelCase, snake_case, dotted, called `()` or a CONSTANT, not an English word), a path in `<code>` (`looksLikePath` from lib/local.js), or a line of a `<pre>` excerpt that appears verbatim in the file; **and** no claim is *invented*: a `<code>` identifier found in no file on the map, a path that does not exist (`existsInProject`), or a multi-line excerpt none of whose lines exist. Names inside a decision card's alternatives (`ul.dalts`) or a `table.vs` are not read as claims, because they are what the repository did *not* use. A name only checkable past the 12 MB read cap is "unverifiable", never "invented". A path's `:line` suffix is ignored; a path that is not a file still counts when its text (or, for a path built with `path.join`, each of its pieces) appears in the code, which covers routes, served URLs, placeholder patterns and files made at run time; a route, home-directory or absolute path that cannot be placed is "unverifiable". | core, supporting |
 | **trade-off** | a `.decide` card or a `table.vs` inside the part's elements, or one reached by an `<a href="#id">` from them | core |
 | **connection** | another part on the map named by its path (a file path, or `dir/` and anything under it; a root group by a member name such as `package.json`) or linked by `href="#<its id>"` | core, supporting |
 | **learner check** | a `details.guess`, or any `<details>` whose `<summary>` asks a question | core |
@@ -491,7 +491,7 @@ elsewhere on the page is part of its teaching.
 Two exemptions, recorded on the part as `exempt`: a core part under **2 KB**
 needs no trade-off or learner check (the house style calls a card with no real
 alternative a costume), and a project with no other part needs no connection.
-Files are read once per generation through the brief's sensitive-file gate,
+The coverage map, like the rest of the brief, skips directories git ignores (build output such as a copied app bundle), so a document is never asked to teach the same code twice. Files are read once per generation through the brief's sensitive-file gate,
 binaries skipped, 512 KB per file and 12 MB in all.
 
 **The rubric review.** One fresh, read-only `claude` session (same argv, same
