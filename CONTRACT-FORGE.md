@@ -867,7 +867,12 @@ store (cylinder), in-memory state, file, queue, client UI (browser window),
 program/CLI, external service (cloud), person, check/gate. Each is a fixed
 template in a 160 x 64 cell, placed with one translate and marked
 `data-shape`; strokes and fills come from classes (`dbox`, `dglyph`), so both
-themes work. A map using two or more shapes carries a `g[data-legend]`.
+themes work. Each kind also has its own colour, a stroke and a tint per theme
+(`--k-<kind>` and `--k-<kind>-bg`), applied by the stylesheet from `data-shape`
+(and a legend swatch's `data-kind`), never by the model: blue service, violet
+process, green store, amber memory, olive file, magenta queue, cyan client and
+person, slate CLI, orange external, red gate. A map using two or more shapes
+carries a `g[data-legend]`.
 
 `validateSystem` also counts, inside the map: at least two shape kinds; a
 legend; every `data-shape` component linked to a card that exists on the page;
