@@ -874,7 +874,25 @@ process, green store, amber memory, olive file, magenta queue, cyan client and
 person, slate CLI, orange external, red gate. A map using two or more shapes
 carries a `g[data-legend]`.
 
-`validateSystem` also counts, inside the map: at least two shape kinds; a
+**Connections teach too.** Every arrow on the map is a link (with an
+invisible wide `.dhit` stroke so it is easy to hit) to a `section.conn` card:
+what the mechanism is in general, how it is used here, whether the caller
+waits, why this and not the alternatives, what happens when it fails, and how
+to discuss it in an interview. A "How the parts talk to each other" section
+follows the map with one row per arrow. The cards live in one reference
+section near the end.
+
+**Popups, added by Forge.** For the system kind, after every repair and before
+staging, `injectPopups` (`lib/artifact-parts.js`) adds one inline `<style>` and
+`<script>` (marked `data-gc-popups`, added once) so a click on a map link opens
+its card in a modal `<dialog>` instead of jumping. Forge's code, not the
+model's, so it is the same in every document. Without JavaScript (and in the
+dashboard's sandboxed preview, which does not run scripts) the links still
+jump to the cards. The system figures break out of the reading column to the
+window's width (up to 1240px) instead of scrolling sideways.
+
+`validateSystem` also counts, inside the map: at least three arrows linked to
+connection cards that exist; at least two shape kinds; a
 legend; every `data-shape` component linked to a card that exists on the page;
 and no more than half the labels being file or function names.
 

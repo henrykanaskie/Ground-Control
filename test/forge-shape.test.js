@@ -11,7 +11,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { measureShape, validateShape, validateSystem, rateLimited } from '../lib/generate.js';
-import { stylesheet, SHAPES } from '../lib/artifact-parts.js';
+import { stylesheet, SHAPES, injectPopups } from '../lib/artifact-parts.js';
 import {
   HOUSE_STYLE, DECISIONS, PREFLIGHT, VOCABULARY,
   authoringPrompt, designPrompt, codePrompt, systemPrompt,
@@ -170,10 +170,16 @@ const node = (shape, slug, label, sub = 'server.js') =>
   `<a href="#c-${slug}"><g data-shape="${shape}" transform="translate(0 0)"><rect class="dbox"/>`
   + `<text class="dlabel" x="14" y="28">${label}</text><text class="dsub" x="14" y="46">${sub}</text></g></a>`;
 const card = (slug) => `<section class="comp" id="c-${slug}"><h3>${slug}</h3></section>`;
+const edge = (slug, label) => `<a href="#l-${slug}"><line class="dhit" x1="0" y1="0" x2="9" y2="0"/>`
+  + `<line class="dline" x1="0" y1="0" x2="9" y2="0"/><text class="dedge">${label}</text></a>`;
+const conn = (slug) => `<section class="conn" id="l-${slug}"><h3>${slug}</h3></section>`;
 const MAP_FIG = '<figure class="dia" data-system="map" id="system-map"><div class="diawrap"><svg>'
   + node('service', 'router', 'Request router') + node('memory', 'cache', 'Short-term cache', 'getScan(), 30 s')
-  + '<g data-legend><g transform="translate(0 0) scale(.25)"><rect class="dbox"/></g></g>'
-  + '</svg></div></figure>' + card('router') + card('cache');
+  + node('store', 'disk', 'Durable store', '~/.app/')
+  + edge('ui-router', 'HTTP: JSON') + edge('router-cache', 'call') + edge('cache-disk', 'read on miss')
+  + '<g data-legend><g data-kind="service" transform="translate(0 0) scale(.25)"><rect class="dbox"/></g></g>'
+  + '</svg></div></figure>' + card('router') + card('cache') + card('disk')
+  + conn('ui-router') + conn('router-cache') + conn('cache-disk');
 const TRACE_FIG = '<figure class="dia" data-system="trace"><div class="diawrap"><svg></svg></div></figure>';
 const ALT_FIG = '<figure class="dia" data-system="alternative"><div class="diawrap"><svg></svg></div></figure>';
 const CARD = '<div class="decide"><h3 class="dq">Why X?</h3></div>';
@@ -204,17 +210,17 @@ test('the system map draws kinds, not identical boxes, and says which is which',
   const noLegend = MAP_FIG.replace(/<g data-legend>[\s\S]*?<\/g><\/g>/, '');
   assert.match(validateSystem(measureShape(noLegend)).problems[0], /no legend/);
   const s = measureShape(MAP_FIG);
-  assert.equal(s.mapShapeKinds, 2);
-  assert.equal(s.mapComponents, 2, 'the legend copies carry no data-shape and are not components');
+  assert.equal(s.mapShapeKinds, 3);
+  assert.equal(s.mapComponents, 3, 'the legend copies carry no data-shape and are not components');
 });
 
 test('every component on the map can be clicked, and lands on a card', () => {
   const s = measureShape(MAP_FIG);
-  assert.equal(s.mapLinked, 2);
-  assert.equal(s.componentCards, 2);
+  assert.equal(s.mapLinked, 3);
+  assert.equal(s.componentCards, 3);
   const dead = MAP_FIG.replace(card('cache'), '');
   const v = validateSystem(measureShape(dead));
-  assert.ok(v.problems.some((p) => /1 of the 2 components .* cannot be clicked \(1 link to a card that does not exist\)/.test(p)));
+  assert.ok(v.problems.some((p) => /1 of the 3 components .* cannot be clicked \(1 link to a card that does not exist\)/.test(p)));
   const unlinked = MAP_FIG.replace('<a href="#c-router">', '').replace('</g></a>', '</g>');
   assert.ok(validateSystem(measureShape(unlinked)).problems.some((p) => /cannot be clicked/.test(p)));
 });
@@ -257,6 +263,9 @@ test('the system prompt keeps its accuracy rules and its required diagrams', () 
   assert.match(p, /section class="comp"/);
   assert.match(p, /In an interview/);
   assert.match(p, /vocabulary table/);
+  assert.match(p, /every arrow is clickable too/);
+  assert.match(p, /section class="conn"/);
+  assert.match(p, /How the parts talk to each other/);
 });
 
 test('the house style teaches every component shape with its template', () => {
@@ -283,4 +292,27 @@ test('a rate-limit warning is not a rate limit', () => {
   assert.equal(rateLimited('allowed_warning'), false);
   assert.equal(rateLimited(undefined), false);
   assert.equal(rateLimited('rejected'), true);
+});
+
+test('the arrows open connection cards, and a missing card is caught', () => {
+  const s = measureShape(MAP_FIG);
+  assert.equal(s.mapConnections, 3);
+  assert.equal(s.connectionCards, 3);
+  assert.equal(validateSystem(s).ok, true);
+  const dead = measureShape(MAP_FIG.replace(conn('cache-disk'), ''));
+  assert.equal(dead.mapDeadConnections, 1);
+  assert.ok(validateSystem(dead).problems.some((p) => /arrow\(s\) on its system map open a connection card and 1 link to a card that does not exist/.test(p)));
+  const bare = measureShape(MAP_FIG.replace(/<a href="#l-[^"]+">|<\/a>(?=<a href="#l-|<g data-legend)/g, ''));
+  assert.ok(validateSystem(bare).problems.some((p) => /open a connection card/.test(p)));
+});
+
+test('cards open as popups: the script is added once, only where there are cards', () => {
+  const page = '<!DOCTYPE html><html><head></head><body><main>' + MAP_FIG + '</main></body></html>';
+  const once = injectPopups(page);
+  assert.equal((once.match(/<script data-gc-popups>/g) || []).length, 1);
+  assert.ok(once.indexOf('<script data-gc-popups>') < once.indexOf('</body>'));
+  assert.equal(injectPopups(once), once, 'injecting twice changes nothing');
+  const plain = '<!DOCTYPE html><html><body><p>no cards</p></body></html>';
+  assert.equal(injectPopups(plain), plain);
+  assert.ok(!/src\s*=/.test(once.slice(once.indexOf('<script data-gc-popups>'))), 'the script is inline, never remote');
 });
