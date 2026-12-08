@@ -134,10 +134,17 @@ process.stdin.on('end', () => {
   } else {
     out = read(isTeach ? process.env.FAKE_TEACH : isWhole ? process.env.FAKE_WHOLE : resume ? process.env.FAKE_REPAIR : process.env.FAKE_FIRST) || '';
   }
-  const sid = 'sess-fake-1';
+  // Like the real CLI: a resumed session continues its id and reports its
+  // running total, so each turn adds 0.01 to the session it continues; any
+  // other turn is a fresh session starting from zero.
+  const sid = resume ? argv[argv.indexOf('--resume') + 1] : (isReview ? 'sess-review-' + Date.now() + Math.random() : 'sess-fake-1');
+  const totalsFile = process.env.FAKE_LOG + '.totals';
+  const totals = fs.existsSync(totalsFile) ? JSON.parse(fs.readFileSync(totalsFile, 'utf8')) : {};
+  totals[sid] = Math.round(((resume ? totals[sid] || 0 : 0) + 0.01) * 100) / 100;
+  fs.writeFileSync(totalsFile, JSON.stringify(totals));
   console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: sid, model: 'fake' }));
   console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: out,
-    session_id: sid, total_cost_usd: 0.01, duration_ms: 5 }));
+    session_id: sid, total_cost_usd: totals[sid], duration_ms: 5 }));
 });
 `;
 

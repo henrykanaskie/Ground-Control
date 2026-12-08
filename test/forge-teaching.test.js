@@ -13,7 +13,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { cleanupFixtures } from './helpers.js';
-import { teachingReport, parseReview, reviewPrompt, REVIEW_TITLE, locateClaim } from '../lib/teaching.js';
+import { teachingReport, parseReview, reviewPrompt, REVIEW_TITLE, locateClaim, claimsIn } from '../lib/teaching.js';
 import { MAX_EXTRA_TURNS, TEACHING_ROUNDS, teachingRepairPrompt, repairMechanically, validateHtml } from '../lib/generate.js';
 import { authoringPrompt } from '../lib/house-style.js';
 import {
@@ -398,4 +398,13 @@ test('a real citation is never called invented because it is not a plain file', 
   assert.equal(where('~/.claude/projects'), 'own', 'a path built with path.join');
   assert.equal(where('/api/nowhere/at/all'), 'unverifiable', 'an unplaceable route is not proof of invention');
   assert.equal(where('lib/imaginary.js'), 'invented', 'a plain relative path that is not there still is');
+});
+
+test('options weighed in a why-this-tool list are not read as claims', () => {
+  const files = new Map([['lib/brief.js', 'export function buildBrief() {}']]);
+  const corpus = { files, owner: new Map(), root: null, capped: false };
+  const html = '<p><code>buildBrief()</code></p><ol class="why"><li>Options: <code>worker_threads</code>, <code>piscina.run()</code></li></ol>';
+  const kinds = claimsIn(html).map((c) => c.token);
+  assert.deepEqual(kinds, ['buildBrief'], 'an option weighed and not taken is not a claim about the code');
+  assert.equal(locateClaim({ kind: 'identifier', token: 'buildBrief' }, { id: 'b', scope: ['lib/brief.js'] }, corpus), 'own');
 });
