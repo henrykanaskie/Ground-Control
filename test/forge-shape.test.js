@@ -170,10 +170,11 @@ const node = (shape, slug, label, sub = 'server.js') =>
   `<a href="#c-${slug}"><g data-shape="${shape}" transform="translate(0 0)"><rect class="dbox"/>`
   + `<text class="dlabel" x="14" y="28">${label}</text><text class="dsub" x="14" y="46">${sub}</text></g></a>`;
 const WHY = '<ol class="why"><li><b>Needs.</b></li><li><b>Options.</b></li><li><b>Wins.</b></li><li><b>Flips.</b></li></ol>';
-const card = (slug) => `<section class="comp" id="c-${slug}"><h3>${slug}</h3>${WHY}</section>`;
+const PLAIN = '<dl class="facts"><dt>In plain words</dt><dd>Like a note on the fridge.</dd></dl>';
+const card = (slug) => `<section class="comp" id="c-${slug}"><h3>${slug}</h3>${PLAIN}${WHY}</section>`;
 const edge = (slug, label) => `<a href="#l-${slug}"><line class="dhit" x1="0" y1="0" x2="9" y2="0"/>`
   + `<line class="dline" x1="0" y1="0" x2="9" y2="0"/><text class="dedge">${label}</text></a>`;
-const conn = (slug) => `<section class="conn" id="l-${slug}"><h3>${slug}</h3>${WHY}</section>`;
+const conn = (slug) => `<section class="conn" id="l-${slug}"><h3>${slug}</h3>${PLAIN}${WHY}</section>`;
 const MAP_FIG = '<figure class="dia" data-system="map" id="system-map"><div class="diawrap"><svg>'
   + node('service', 'router', 'Request router') + node('memory', 'cache', 'Short-term cache', 'getScan(), 30 s')
   + node('store', 'disk', 'Durable store', '~/.app/')
@@ -241,7 +242,8 @@ test('a long system design document must trace a request and weigh choices', () 
   assert.equal(bare.ok, false);
   assert.ok(bare.problems.some((p) => /end to end/.test(p)), 'no trace was not caught');
   assert.ok(bare.problems.some((p) => /fewer than two/.test(p)), 'no weighed choices was not caught');
-  const FOCUS = '<section data-map-focus="c-cache"><h2>Caching</h2></section><section data-map-focus="l-ui-router"><h2>HTTP</h2></section>';
+  const FOCUS = '<section id="primer" data-system-primer><h2>Before you start</h2></section>'
+    + '<section data-map-focus="c-cache"><h2>Caching</h2></section><section data-map-focus="l-ui-router"><h2>HTTP</h2></section>';
   assert.equal(validateSystem(measureShape(MAP_FIG + TRACE_FIG + CARD + CARD + FOCUS + long)).ok, true);
   // The hypothetical alternative is asked for, never gated: a system whose
   // choices were all forced has no honest alternative to draw.
@@ -374,4 +376,22 @@ test('the cards are asked for after the document, by the ids the map links to', 
   const out = spliceCards(page, kept);
   assert.ok(out.indexOf('id="c-cache"') > out.indexOf('Every component'));
   assert.ok(out.indexOf('id="c-cache"') < out.indexOf('<footer'), 'inside the card section');
+});
+
+test('a system document teaches a beginner: a primer, and plain words on every card', () => {
+  const s = measureShape(MAP_FIG);
+  assert.equal(s.plainCards, 6);
+  const bare = MAP_FIG.split(PLAIN).join('');
+  assert.ok(validateSystem(measureShape(bare)).problems.some((p) => /only 0 of its 6 cards open with an "In plain words" row/.test(p)));
+
+  const long = PROSE(30);
+  const focus = '<section data-map-focus="c-cache"><h2>a</h2></section><section data-map-focus="c-disk"><h2>b</h2></section>';
+  const v = validateSystem(measureShape(MAP_FIG + TRACE_FIG + CARD + CARD + focus + long));
+  assert.ok(v.problems.some((p) => /no primer for a reader new to system design/.test(p)));
+
+  const p = systemPrompt({ project: { name: 'demo' } });
+  assert.match(p, /TEACHING SOMEONE WITH NO EXPERIENCE/);
+  assert.match(p, /data-system-primer/);
+  assert.match(p, /<dt>In plain words<\/dt>/);
+  assert.match(cardsPrompt('comp', [{ id: 'c-x', label: 'X' }]), /In plain words/);
 });

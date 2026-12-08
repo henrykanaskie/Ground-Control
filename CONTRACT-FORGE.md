@@ -908,6 +908,15 @@ safe cards of the right kind are kept (`cleanCards`) and spliced into that
 section. Cards still missing are named on the page, never fixed by a
 whole-document rewrite.
 
+**Written for a beginner.** The system document assumes a reader new to system
+design and overrides the house style's "do not explain what any developer
+knows". It opens with a primer (`section[data-system-primer]`): six to eight
+ideas from the problem they solve to the box on the map where they show up.
+Every card opens with an "In plain words" row, every term and tool gets a plain
+clause where it first appears, each new idea gets one everyday comparison, and
+the concept sections end in a "Check yourself" reveal. `validateSystem` counts
+the primer (past 1200 words) and "In plain words" on at least 70% of cards.
+
 **The same map, later.** A section about particular parts carries
 `data-map-focus="<card ids>"`; `addFocusMaps` (run before `injectPopups`)
 places a copy of the real map under its heading with those parts highlighted
