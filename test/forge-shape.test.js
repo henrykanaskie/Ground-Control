@@ -11,7 +11,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { measureShape, validateShape, validateSystem, rateLimited } from '../lib/generate.js';
-import { stylesheet, SHAPES, injectPopups } from '../lib/artifact-parts.js';
+import { stylesheet, SHAPES, injectPopups, addFocusMaps } from '../lib/artifact-parts.js';
 import {
   HOUSE_STYLE, DECISIONS, PREFLIGHT, VOCABULARY,
   authoringPrompt, designPrompt, codePrompt, systemPrompt,
@@ -169,10 +169,11 @@ test('the reveal and the decision card survive print and dark mode', () => {
 const node = (shape, slug, label, sub = 'server.js') =>
   `<a href="#c-${slug}"><g data-shape="${shape}" transform="translate(0 0)"><rect class="dbox"/>`
   + `<text class="dlabel" x="14" y="28">${label}</text><text class="dsub" x="14" y="46">${sub}</text></g></a>`;
-const card = (slug) => `<section class="comp" id="c-${slug}"><h3>${slug}</h3></section>`;
+const WHY = '<ol class="why"><li><b>Needs.</b></li><li><b>Options.</b></li><li><b>Wins.</b></li><li><b>Flips.</b></li></ol>';
+const card = (slug) => `<section class="comp" id="c-${slug}"><h3>${slug}</h3>${WHY}</section>`;
 const edge = (slug, label) => `<a href="#l-${slug}"><line class="dhit" x1="0" y1="0" x2="9" y2="0"/>`
   + `<line class="dline" x1="0" y1="0" x2="9" y2="0"/><text class="dedge">${label}</text></a>`;
-const conn = (slug) => `<section class="conn" id="l-${slug}"><h3>${slug}</h3></section>`;
+const conn = (slug) => `<section class="conn" id="l-${slug}"><h3>${slug}</h3>${WHY}</section>`;
 const MAP_FIG = '<figure class="dia" data-system="map" id="system-map"><div class="diawrap"><svg>'
   + node('service', 'router', 'Request router') + node('memory', 'cache', 'Short-term cache', 'getScan(), 30 s')
   + node('store', 'disk', 'Durable store', '~/.app/')
@@ -240,10 +241,11 @@ test('a long system design document must trace a request and weigh choices', () 
   assert.equal(bare.ok, false);
   assert.ok(bare.problems.some((p) => /end to end/.test(p)), 'no trace was not caught');
   assert.ok(bare.problems.some((p) => /fewer than two/.test(p)), 'no weighed choices was not caught');
-  assert.equal(validateSystem(measureShape(MAP_FIG + TRACE_FIG + CARD + CARD + long)).ok, true);
+  const FOCUS = '<section data-map-focus="c-cache"><h2>Caching</h2></section><section data-map-focus="l-ui-router"><h2>HTTP</h2></section>';
+  assert.equal(validateSystem(measureShape(MAP_FIG + TRACE_FIG + CARD + CARD + FOCUS + long)).ok, true);
   // The hypothetical alternative is asked for, never gated: a system whose
   // choices were all forced has no honest alternative to draw.
-  assert.equal(validateSystem(measureShape(MAP_FIG + TRACE_FIG + CARD + '<table class="vs"></table>' + long)).ok, true);
+  assert.equal(validateSystem(measureShape(MAP_FIG + TRACE_FIG + CARD + '<table class="vs"></table>' + FOCUS + long)).ok, true);
 });
 
 test('the system prompt keeps its accuracy rules and its required diagrams', () => {
@@ -266,6 +268,8 @@ test('the system prompt keeps its accuracy rules and its required diagrams', () 
   assert.match(p, /every arrow is clickable too/);
   assert.match(p, /section class="conn"/);
   assert.match(p, /How the parts talk to each other/);
+  assert.match(p, /WHY THIS TOOL: TEACH THE REASONING/);
+  assert.match(p, /data-map-focus/);
 });
 
 test('the house style teaches every component shape with its template', () => {
@@ -315,4 +319,31 @@ test('cards open as popups: the script is added once, only where there are cards
   const plain = '<!DOCTYPE html><html><body><p>no cards</p></body></html>';
   assert.equal(injectPopups(plain), plain);
   assert.ok(!/src\s*=/.test(once.slice(once.indexOf('<script data-gc-popups>'))), 'the script is inline, never remote');
+});
+
+test('every card walks through why this tool, in four steps', () => {
+  const s = measureShape(MAP_FIG);
+  assert.equal(s.cards, 6);
+  assert.equal(s.reasonedCards, 6);
+  const bare = MAP_FIG.split(WHY).join('');
+  const v = validateSystem(measureShape(bare));
+  assert.ok(v.problems.some((p) => /only 0 of its 6 cards explain why this tool/.test(p)));
+});
+
+test('a long document points back into the same map, and Forge draws it there', () => {
+  const long = PROSE(30);
+  const v = validateSystem(measureShape(MAP_FIG + TRACE_FIG + CARD + CARD + long));
+  assert.ok(v.problems.some((p) => /never point back into the map/.test(p)));
+
+  const page = MAP_FIG + '<section data-map-focus="c-cache l-router-cache"><h2>Caching</h2><p>text</p></section>';
+  const out = addFocusMaps(page);
+  const focus = out.slice(out.indexOf('data-system="focus"'));
+  assert.ok(focus, 'no focus map was added');
+  assert.ok(out.indexOf('data-system="focus"') > out.indexOf('<h2>Caching</h2>'), 'the map goes under the heading');
+  assert.match(focus, /<a data-focus href="#c-cache">/);
+  assert.match(focus, /<a data-focus href="#l-router-cache">/);
+  assert.match(focus, /<a href="#c-router">/, 'other parts stay, unhighlighted');
+  assert.match(focus, /Where this sits on the map: cache/);
+  assert.equal(addFocusMaps(out), out, 'adding twice changes nothing');
+  assert.equal(measureShape(out).systemMaps, 1, 'the copy is not a second system map');
 });

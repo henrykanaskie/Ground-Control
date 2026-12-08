@@ -891,7 +891,20 @@ dashboard's sandboxed preview, which does not run scripts) the links still
 jump to the cards. The system figures break out of the reading column to the
 window's width (up to 1240px) instead of scrolling sideways.
 
-`validateSystem` also counts, inside the map: at least three arrows linked to
+**Why this tool, as reasoning.** Every card's "why" is an `ol.why` of four
+steps: what this system needs from it (with the code's numbers), the options a
+designer would weigh, why this one wins here, and what would change the
+answer. Most code is now written with an AI assistant, so there is usually no
+human motive to report; the card teaches the reasoning instead, and quotes the
+repository only where it states one.
+
+**The same map, later.** A section about particular parts carries
+`data-map-focus="<card ids>"`; `addFocusMaps` (run before `injectPopups`)
+places a copy of the real map under its heading with those parts highlighted
+and the rest dimmed, ids suffixed so nothing collides. Copied, never redrawn.
+
+`validateSystem` also counts: at least 70% of cards with an `ol.why`; past 1200
+words, at least two `data-map-focus` sections; and inside the map, at least three arrows linked to
 connection cards that exist; at least two shape kinds; a
 legend; every `data-shape` component linked to a card that exists on the page;
 and no more than half the labels being file or function names.
