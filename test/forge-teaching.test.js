@@ -408,3 +408,11 @@ test('options weighed in a why-this-tool list are not read as claims', () => {
   assert.deepEqual(kinds, ['buildBrief'], 'an option weighed and not taken is not a claim about the code');
   assert.equal(locateClaim({ kind: 'identifier', token: 'buildBrief' }, { id: 'b', scope: ['lib/brief.js'] }, corpus), 'own');
 });
+
+test('a local URL with a placeholder port is judged by its route', () => {
+  const files = new Map([['server.js', "if (url === '/api/projects') send();"]]);
+  const corpus = { files, owner: new Map(), root: null, capped: false };
+  const part = { id: 's', scope: ['server.js'] };
+  assert.equal(locateClaim({ kind: 'path', token: 'http://127.0.0.1:N/api/projects' }, part, corpus), 'own');
+  assert.equal(locateClaim({ kind: 'path', token: 'http://localhost:port/api/projects' }, part, corpus), 'own');
+});
