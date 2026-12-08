@@ -10,7 +10,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { measureShape, validateShape, validateSystem, rateLimited } from '../lib/generate.js';
+import { measureShape, validateShape, validateSystem, rateLimited, mapLinkTargets, cardIds, cleanCards, spliceCards, cardsPrompt } from '../lib/generate.js';
 import { stylesheet, SHAPES, injectPopups, addFocusMaps } from '../lib/artifact-parts.js';
 import {
   HOUSE_STYLE, DECISIONS, PREFLIGHT, VOCABULARY,
@@ -346,4 +346,32 @@ test('a long document points back into the same map, and Forge draws it there', 
   assert.match(focus, /Where this sits on the map: cache/);
   assert.equal(addFocusMaps(out), out, 'adding twice changes nothing');
   assert.equal(measureShape(out).systemMaps, 1, 'the copy is not a second system map');
+});
+
+test('the cards are asked for after the document, by the ids the map links to', () => {
+  // One turn could not hold a document plus a card for every box and arrow:
+  // a real run read for twenty minutes and ran out of time writing.
+  const targets = mapLinkTargets(MAP_FIG);
+  assert.deepEqual(targets.map((t) => t.id), ['c-router', 'c-cache', 'c-disk', 'l-ui-router', 'l-router-cache', 'l-cache-disk']);
+  assert.equal(targets[1].label, 'Short-term cache');
+  assert.equal(targets[3].label, 'HTTP: JSON');
+  assert.equal(targets[3].kind, 'conn');
+  assert.ok(cardIds(MAP_FIG).has('c-router'));
+
+  const prompt = cardsPrompt('comp', targets.slice(0, 2));
+  assert.match(prompt, /- c-cache: Short-term cache/);
+  assert.match(prompt, /ol class="why"/);
+
+  const answer = 'Sure!\n<section class="comp" id="c-cache"><h3>a</h3></section>'
+    + '<section class="comp" id="c-elsewhere"><h3>not asked</h3></section>'
+    + '<section class="comp" id="c-router"><script>x()</script></section>'
+    + '<section class="conn" id="c-router"><h3>wrong kind</h3></section>';
+  const kept = cleanCards(answer, targets.slice(0, 2), 'comp');
+  assert.equal(kept.length, 1, 'only asked-for, safe cards of the right kind are kept');
+  assert.match(kept[0], /id="c-cache"/);
+
+  const page = '<main><section id="cards" data-gc-cards><h2>Every component</h2></section><footer></footer></main>';
+  const out = spliceCards(page, kept);
+  assert.ok(out.indexOf('id="c-cache"') > out.indexOf('Every component'));
+  assert.ok(out.indexOf('id="c-cache"') < out.indexOf('<footer'), 'inside the card section');
 });

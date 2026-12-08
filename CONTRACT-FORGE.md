@@ -898,6 +898,16 @@ answer. Most code is now written with an AI assistant, so there is usually no
 human motive to report; the card teaches the reasoning instead, and quotes the
 repository only where it states one.
 
+**The cards are written in their own turns.** A document plus a card for every
+box and arrow did not fit one turn: a real run read for twenty minutes and ran
+out of time writing. So the first turn leaves an empty
+`section[data-gc-cards]`, and Forge then resumes the session to ask for the
+cards the map links to (`mapLinkTargets`), components then connections, in
+batches of `CARD_BATCH` (10), each turn bounded like a repair. Only asked-for,
+safe cards of the right kind are kept (`cleanCards`) and spliced into that
+section. Cards still missing are named on the page, never fixed by a
+whole-document rewrite.
+
 **The same map, later.** A section about particular parts carries
 `data-map-focus="<card ids>"`; `addFocusMaps` (run before `injectPopups`)
 places a copy of the real map under its heading with those parts highlighted
